@@ -5,7 +5,7 @@ set -euo pipefail
 DATA=${1:-data}
 OUT=${2:-results}
 EPISODES=${EPISODES:-1000}
-DATASETS=${DATASETS:-"deepglobe kvasir chest fss1000 suim"}
+DATASETS=${DATASETS:-"deepglobe isic chest fss1000 suim"}
 BACKBONES=${BACKBONES:-"dinov3_vitb16 dinov3_vits16 dinov3_vitl16 dinov2_vitb14"}
 SHOTS=${SHOTS:-"1 5"}
 SEEDS=${SEEDS:-"0 1 2"}

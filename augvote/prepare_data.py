@@ -9,6 +9,7 @@ class / image counts against the numbers in the PATNet paper before running expe
 
     python -m augvote.prepare_data fss1000  --src raw/FSS-1000 --out data/fss1000 --split-file test.txt
     python -m augvote.prepare_data deepglobe --src raw/Deepglobe --out data/deepglobe
+        (PATNet pre-processed folders, or the raw Kaggle land-cover release: tiled automatically)
     python -m augvote.prepare_data isic     --src raw/ISIC --out data/isic --class-csv class_id.csv
         (class_id.csv = PATNet data/isic/class_id.csv: 3 classes nevus / melanoma / ...)
     python -m augvote.prepare_data chest    --src raw/LungSegmentation --out data/chest
@@ -45,15 +46,35 @@ def _match(stem: str, masks: Dict[str, str], suffixes=("", "_mask", "_segmentati
     return None
 
 
-def _write(out: str, cls: str, img_path: str, mask: np.ndarray, stem: Optional[str] = None,
-           min_fg: int = 1) -> bool:
+MAX_SIDE = 0  # set by --max-side: shrink large images (and masks) when writing
+
+
+def _write(out: str, cls: str, img_path: Optional[str], mask: np.ndarray, stem: Optional[str] = None,
+           min_fg: int = 1, img: Optional[Image.Image] = None) -> bool:
+    """Write one image/mask pair. Pass either img_path (copied, or resized if > MAX_SIDE) or a PIL
+    image `img` (saved as JPEG)."""
     if mask.sum() < min_fg:
         return False
     stem = stem or os.path.splitext(os.path.basename(img_path))[0]
     os.makedirs(os.path.join(out, cls, "img"), exist_ok=True)
     os.makedirs(os.path.join(out, cls, "mask"), exist_ok=True)
-    shutil.copy(img_path, os.path.join(out, cls, "img", stem + os.path.splitext(img_path)[1].lower()))
-    Image.fromarray(mask.astype(np.uint8) * 255).save(os.path.join(out, cls, "mask", stem + ".png"))
+    m = Image.fromarray(mask.astype(np.uint8) * 255)
+    if img is None:
+        with Image.open(img_path) as im:
+            big = MAX_SIDE and max(im.size) > MAX_SIDE
+            if big:
+                img = im.convert("RGB")
+        if not big:
+            shutil.copy(img_path, os.path.join(out, cls, "img", stem + os.path.splitext(img_path)[1].lower()))
+    if img is not None:
+        if MAX_SIDE and max(img.size) > MAX_SIDE:
+            scale = MAX_SIDE / max(img.size)
+            size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
+            img = img.resize(size, Image.BICUBIC)
+        if m.size != img.size:
+            m = m.resize(img.size, Image.NEAREST)
+        img.convert("RGB").save(os.path.join(out, cls, "img", stem + ".jpg"), quality=95)
+    m.save(os.path.join(out, cls, "mask", stem + ".png"))
     return True
 
 
@@ -112,7 +133,63 @@ def deepglobe(a):
             pairs = [(p, _match(s, masks)) for s, p in imgs.items()]
             _pairs_to(a.out, cls, [(i, m) for i, m in pairs if m], c)
     if not c:
-        print("no origin/ + groundtruth/ folders found: is this PATNet's pre-processed DeepGlobe?")
+        print("no PATNet origin/ + groundtruth/ folders: trying the raw Kaggle land-cover release")
+        return deepglobe_raw(a)
+    _report(c, a.out)
+
+
+# PATNet data/preprocess.py step 3 lists these colours in OpenCV BGR order; converted to RGB here.
+DEEPGLOBE_CLASSES = {  # PATNet class id -> (name, RGB)
+    "1_agriculture": (255, 255, 0), "2_urban": (0, 255, 255), "3_rangeland": (255, 0, 255),
+    "4_forest": (0, 255, 0), "5_water": (0, 0, 255), "6_barren": (255, 255, 255),
+}
+
+
+def deepglobe_raw(a):
+    """Raw DeepGlobe Land Cover (Kaggle balraj98/deepglobe-land-cover-classification-dataset):
+    <id>_sat.jpg + <id>_mask.png, 2448x2448. Reproduces PATNet data/preprocess.py:
+      1) cut each image into 6x6 tiles (408x408)
+      2) keep a tile only if its mask has >1 colour and every colour covers > 4.8% of it
+      3) one binary mask per land-cover class present (unknown/black is never a class)
+    Difference: mask colours are thresholded at 128 first (PATNet compares exact colours)."""
+    for root, _, files in os.walk(a.src):
+        if "class_dict.csv" in files:
+            txt = open(os.path.join(root, "class_dict.csv")).read().lower()
+            if "road" in txt and "forest" not in txt:
+                raise SystemExit("this is DeepGlobe *Road Extraction*, not Land Cover. Download "
+                                 "kaggle.com/datasets/balraj98/deepglobe-land-cover-classification-dataset")
+    pairs = []
+    for root, _, files in os.walk(a.src):
+        fs = set(files)
+        for f in sorted(files):
+            if f.endswith("_sat.jpg") and f.replace("_sat.jpg", "_mask.png") in fs:
+                pairs.append((os.path.join(root, f), os.path.join(root, f.replace("_sat.jpg", "_mask.png"))))
+    if not pairs:
+        raise SystemExit(f"no *_sat.jpg / *_mask.png pairs under {a.src}")
+    print(f"{len(pairs)} raw DeepGlobe images -> tiling 6x6")
+    codes = {name: (r // 255) * 4 + (g // 255) * 2 + (b // 255) for name, (r, g, b) in DEEPGLOBE_CLASSES.items()}
+    c = Counter()
+    kept = 0
+    for img_p, msk_p in pairs:
+        img = Image.open(img_p).convert("RGB")
+        rgb = (np.array(Image.open(msk_p).convert("RGB")) > 127).astype(np.uint8)
+        code = rgb[..., 0] * 4 + rgb[..., 1] * 2 + rgb[..., 2]
+        H, W = code.shape
+        base = os.path.basename(img_p).replace("_sat.jpg", "")
+        for i in range(6):
+            for j in range(6):
+                y0, y1, x0, x1 = i * H // 6, (i + 1) * H // 6, j * W // 6, (j + 1) * W // 6
+                tile = code[y0:y1, x0:x1]
+                vals, counts = np.unique(tile, return_counts=True)
+                if len(vals) < 2 or counts.min() / tile.size <= 0.048:
+                    continue
+                kept += 1
+                crop = img.crop((x0, y0, x1, y1))
+                for name, cc in codes.items():
+                    m = tile == cc
+                    if m.any() and _write(a.out, name, None, m, stem=f"{base}_{i}{j}", img=crop):
+                        c[name] += 1
+    print(f"kept {kept} tiles")
     _report(c, a.out)
 
 
@@ -120,10 +197,9 @@ def isic(a):
     """ISIC 2018 Task 1. Images: *Input*/ (optionally split into class sub-folders);
     masks: *GroundTruth*/<stem>_segmentation.png. Classes from --class-csv (stem,class),
     from image sub-folders, or a single class 'lesion'."""
-    img_root = a.img_dir or next((os.path.join(a.src, d) for d in sorted(os.listdir(a.src))
-                                  if "input" in d.lower()), None)
-    mask_root = a.mask_dir or next((os.path.join(a.src, d) for d in sorted(os.listdir(a.src))
-                                    if "groundtruth" in d.lower()), None)
+    dirs = [r for r, _, _ in os.walk(a.src)]
+    img_root = a.img_dir or next((d for d in dirs if "training_input" in os.path.basename(d).lower()), None)
+    mask_root = a.mask_dir or next((d for d in dirs if "training_groundtruth" in os.path.basename(d).lower()), None)
     if not img_root or not mask_root:
         raise SystemExit("could not find *Input* / *GroundTruth* folders; pass --img-dir/--mask-dir")
     masks = {}
@@ -226,6 +302,8 @@ def main():
         p.add_argument("--src", default=None)
         p.add_argument("--img-dir", default=None)
         p.add_argument("--mask-dir", default=None)
+        p.add_argument("--max-side", type=int, default=0,
+                       help="resize images whose longer side exceeds this (0 = keep original)")
         if name == "fss1000":
             p.add_argument("--split-file", default=None,
                            help="class list, e.g. HSNet data/splits/fss/test.txt")
@@ -240,6 +318,8 @@ def main():
             p.add_argument("--class-name", required=True)
             p.add_argument("--mask-suffix", default="")
     a = ap.parse_args()
+    global MAX_SIDE
+    MAX_SIDE = a.max_side
     if os.path.isdir(a.out) and os.listdir(a.out):
         print(f"note: {a.out} is not empty, files will be added/overwritten")
     a.fn(a)
