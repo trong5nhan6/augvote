@@ -60,11 +60,11 @@ curl -sO $S/slei109/PATNet/master/data/isic/class_id.csv
 P="python -m augvote.prepare_data"
 $P deepglobe --src datasets/DeepGlobe-LandCover --out data/deepglobe --max-side 1024
 $P isic      --src datasets/ISIC     --out data/isic --class-csv class_id.csv --max-side 1024
-$P chest     --src datasets/ChestXray --out data/chest --max-side 1024
+$P chest     --src "datasets/ChestXray/Lung Segmentation" --out data/chest --max-side 1024   # 566 (PATNet)
 $P fss1000   --src datasets/FSS-1000 --out data/fss1000     --split-file test.txt
 $P fss1000   --src datasets/FSS-1000 --out data/fss1000_val --split-file val.txt
 $P suim      --src datasets/SUIM     --out data/suim
-tar -a -cf augvote_data.zip data      # Windows 10+ tar; or: cd data && zip -r ../augvote_data.zip .
+python -c "import shutil; shutil.make_archive('augvote_data', 'zip', '.', 'data')"   # -> augvote_data.zip
 ```
 Upload `augvote_data.zip` to `MyDrive/augvote/`; the notebook (section 3, option A) unzips it.
 `--max-side 1024` only shrinks very large images (ISIC, Chest X-ray). Evaluation runs at 512/400 px,
