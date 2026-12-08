@@ -56,6 +56,29 @@ def main():
         for s in (0, 1):
             with open(f"{tmp}/grid/toy/tiny_random/1shot_seed{s}.jsonl") as f:
                 assert sum(1 for _ in f) == 3
+        # several machines sharing one folder: a fresh lock from someone else is skipped,
+        # a stale one (crashed machine) is taken over
+        import time
+        os.makedirs(f"{tmp}/grid/_locks", exist_ok=True)
+        for s, beat in ((2, time.time()), (3, time.time() - 10_000)):
+            with open(f"{tmp}/grid/_locks/toy__tiny_random__1shot_seed{s}.lock", "w") as f:
+                json.dump({"owner": "other-machine", "beat": beat}, f)
+        run(grid[:grid.index("--seeds")] + ["--seeds", "2", "3"] + grid[grid.index("--episodes"):])
+        assert not os.path.exists(f"{tmp}/grid/toy/tiny_random/1shot_seed2.jsonl"), "fresh lock ignored"
+        with open(f"{tmp}/grid/toy/tiny_random/1shot_seed3.jsonl") as f:
+            assert sum(1 for _ in f) == 3, "stale lock not taken over"
+        # tuning variants in one grid, then automatic choice of the best one
+        common = "--img-size 128 --eval-size 96 --n-aug 2 --device cpu --temps 0.05,0.1"
+        variants = json.dumps([["default_last4", f"--aug default --layers last4 {common}"],
+                               ["geometric_last2", f"--aug geometric --layers last2 {common}"]])
+        run([sys.executable, "-m", "augvote.run_grid", "--data-root", f"{tmp}/data", "--out",
+             f"{tmp}/tune", "--datasets", "toy", "--backbones", "tiny_random", "--shots", "1",
+             "--seeds", "0", "--episodes", "3", "--parallel", "2", "--workers", "1", "--wait",
+             "--variants", variants])
+        run([sys.executable, "-m", "augvote.analysis", f"{tmp}/tune", "--best-json", f"{tmp}/best.json"])
+        with open(f"{tmp}/best.json") as f:
+            best = json.load(f)
+        assert best["aug"] in ("default", "geometric") and best["extra"].startswith("--aug"), best
         run([sys.executable, "-m", "augvote.analysis", f"{tmp}/results"])
         path = f"{tmp}/results/toy/tiny_random/3shot_seed0.jsonl"
         with open(path) as f:

@@ -25,8 +25,50 @@ import numpy as np
 
 
 def load(path: str) -> List[dict]:
+    """Records of one run; a repeated episode index (two machines on one job) is counted once,
+    and a truncated last line (write cut off by a disconnect) is ignored."""
+    recs, seen = [], set()
     with open(path) as f:
-        return [json.loads(line) for line in f if line.strip()]
+        for line in f:
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            ep = r.get("episode")
+            if ep is not None:
+                if ep in seen:
+                    continue
+                seen.add(ep)
+            recs.append(r)
+    return recs
+
+
+def best_tuning(root: str) -> dict:
+    """Pick the tuning variant (tag '<aug>_<layers>') and temperature with the highest AugVote
+    mIoU (soft_aug / soft_combo) over every tuning run under root."""
+    best = None
+    for path in find_runs(root):
+        stem = os.path.basename(path)[:-len(".jsonl")]
+        parts = stem.split("_", 2)  # 1shot, seed0, <aug>_<layers>
+        if len(parts) < 3 or "_" not in parts[2]:
+            continue
+        aug, layers = parts[2].rsplit("_", 1)
+        recs = load(path)
+        if not recs:
+            continue
+        s = strategies(recs)
+        for k, v in s.items():
+            if k.startswith(("soft_aug_T", "soft_combo_T")) and (best is None or v > best["miou"]):
+                best = {"aug": aug, "layers": layers, "strategy": k, "T": float(k.split("_T")[-1]),
+                        "miou": round(v, 2), "last": round(s["last"], 2),
+                        "oracle": round(s["oracle"], 2), "episodes": len(recs),
+                        "run": os.path.relpath(path, root)}
+    if best is None:
+        raise SystemExit(f"no tuning runs named <k>shot_seed<s>_<aug>_<layers>.jsonl under {root}")
+    best["extra"] = f"--aug {best['aug']} --layers {best['layers']}"
+    return best
 
 
 def miou(records: List[dict], parts_fn) -> Dict[str, float]:
@@ -109,7 +151,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
     ap.add_argument("--md", default=None, help="also write a markdown report here")
+    ap.add_argument("--best-json", default=None,
+                    help="tuning mode: write the best <aug>_<layers> variant and temperature here")
     args = ap.parse_args()
+    if args.best_json:
+        best = best_tuning(args.root)
+        with open(args.best_json, "w") as f:
+            json.dump(best, f, indent=1)
+        print("best tuning config:", best)
 
     lines = []
     for path in find_runs(args.root):

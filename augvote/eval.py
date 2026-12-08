@@ -83,8 +83,21 @@ def main():
 
     done = 0
     if os.path.exists(out_path):
+        # keep complete records only: a disconnect can leave a half-written last line
         with open(out_path) as f:
-            done = sum(1 for line in f if line.strip())
+            lines = [line for line in f if line.strip()]
+        good = []
+        for line in lines:
+            try:
+                json.loads(line)
+                good.append(line.rstrip("\n") + "\n")
+            except ValueError:
+                break
+        if len(good) != len(lines):
+            with open(out_path, "w") as f:
+                f.writelines(good)
+            print(f"dropped {len(lines) - len(good)} incomplete line(s) from {out_path}")
+        done = len(good)
     if done:
         print(f"resuming: {done} episodes already logged")
 
@@ -108,12 +121,15 @@ def main():
             if i % 50 == 0:
                 f.flush()
     dt = time.time() - t0
+    if n_new == 0:
+        print(f"nothing to do: {out_path} already holds {done} episodes")
     stats = {"episodes": n_new, "seconds": round(dt, 1),
              "s_per_episode": round(dt / max(n_new, 1), 4),
              "peak_gpu_mem_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if cuda else None,
              "gpu": torch.cuda.get_device_name() if cuda else "cpu", "dtype": str(backbone.dtype), "source": backbone.source}
-    with open(os.path.join(out_dir, stem + ".timing.json"), "w") as tf:
-        json.dump(stats, tf, indent=1)
+    if n_new:  # keep the timing of the run that did the work
+        with open(os.path.join(out_dir, stem + ".timing.json"), "w") as tf:
+            json.dump(stats, tf, indent=1)
     print(f"done -> {out_path}  {stats}")
 
     with open(out_path) as f:
