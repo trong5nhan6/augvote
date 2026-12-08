@@ -47,7 +47,12 @@ class MultiLayerBackbone(nn.Module):
         super().__init__()
         self.name = name
         self.device = torch.device(device)
-        self.dtype = torch.float16 if (fp16 and self.device.type == "cuda") else torch.float32
+        # half precision on GPU: bf16 where supported (Ampere/Ada/Hopper: A100, L4, H100; DINOv3
+        # was trained in bf16), otherwise fp16 (T4). `fp16=False` forces fp32.
+        if fp16 and self.device.type == "cuda":
+            self.dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        else:
+            self.dtype = torch.float32
         if name == "tiny_random":
             model = _tiny_random_model()
         else:
