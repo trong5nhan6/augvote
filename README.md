@@ -33,7 +33,8 @@ tests/smoke_test.py             CPU end-to-end test with a tiny random ViT (no d
 ```bash
 pip install -r requirements.txt
 python tests/smoke_test.py                       # should print SMOKE TEST PASSED
-huggingface-cli login                            # DINOv3 weights are gated: accept the licence first
+# DINOv3 loads from the ungated timm copies of Meta's weights (DINOv3 licence applies); no login needed.
+# To use the gated facebook/dinov3-* repos instead: export AUGVOTE_DINOV3_SOURCE=transformers + huggingface-cli login
 
 python -m augvote.prepare_data isic --src raw/ISIC --out data/isic --class-csv class_id.csv
 python -m augvote.eval --data-root data --dataset isic --backbone dinov3_vitb16 --shots 1 --episodes 1000

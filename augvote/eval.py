@@ -67,7 +67,7 @@ def main():
                                   apply_norm=not args.no_norm)
     layers = backbone.parse_layers(args.layers)
     img_size = backbone.image_size(args.img_size)
-    print(f"backbone={args.backbone} dtype={backbone.dtype} patch={backbone.patch} regs={backbone.n_reg} "
+    print(f"backbone={args.backbone} source={backbone.source} dtype={backbone.dtype} patch={backbone.patch} regs={backbone.n_reg} "
           f"layers={layers} img={img_size}")
 
     method = ProtoGram(n_protos=args.n_protos, use_gram=not args.no_gram)
@@ -111,7 +111,7 @@ def main():
     stats = {"episodes": n_new, "seconds": round(dt, 1),
              "s_per_episode": round(dt / max(n_new, 1), 4),
              "peak_gpu_mem_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if cuda else None,
-             "gpu": torch.cuda.get_device_name() if cuda else "cpu", "dtype": str(backbone.dtype)}
+             "gpu": torch.cuda.get_device_name() if cuda else "cpu", "dtype": str(backbone.dtype), "source": backbone.source}
     with open(os.path.join(out_dir, stem + ".timing.json"), "w") as tf:
         json.dump(stats, tf, indent=1)
     print(f"done -> {out_path}  {stats}")

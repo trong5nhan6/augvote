@@ -1,6 +1,7 @@
 torch>=2.1
 torchvision>=0.16
-transformers>=4.56   # DINOv3 support
+transformers>=4.56   # DINOv2 (and gated DINOv3)
+timm>=1.0.20         # ungated DINOv3 weights
 numpy
 pillow
 scipy
