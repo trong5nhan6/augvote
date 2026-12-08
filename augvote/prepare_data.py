@@ -233,6 +233,10 @@ def chest(a):
             raise SystemExit(f"no CXR_png folder under {a.src}; pass --img-dir/--mask-dir")
     mask_dir = mask_dir or os.path.join(os.path.dirname(img_dir), "masks")
     masks = _files(mask_dir, (".png",))
+    if not a.all_masks:
+        # PATNet's loader maps <id>_mask.png -> <id>.png, so only the 566 Shenzhen masks
+        # (CHNCXR_*_mask.png) are used; the 138 Montgomery masks have no "_mask" suffix.
+        masks = {k: v for k, v in masks.items() if k.endswith("_mask")}
     c = Counter()
     for stem, p in _files(img_dir).items():
         m = _match(stem, masks)
@@ -310,6 +314,9 @@ def main():
         if name == "deepglobe":
             p.add_argument("--class-level", type=int, default=None,
                            help="which path component under --src is the class (default: first)")
+        if name == "chest":
+            p.add_argument("--all-masks", action="store_true",
+                           help="also use the 138 Montgomery masks (PATNet protocol uses 566)")
         if name == "isic":
             p.add_argument("--class-csv", default=None)
         if name == "suim":
