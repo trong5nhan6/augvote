@@ -17,7 +17,7 @@ import torch
 from tqdm import tqdm
 
 from .analysis import proxy_correlation, strategies
-from .augvote import build_augment, run_episode
+from .augvote import EpisodeSet, build_augment, run_episode
 from .backbones import MultiLayerBackbone
 from .data import FSSDataset, load_or_make_episodes
 from .method import ProtoGram
@@ -44,7 +44,8 @@ def parse_args():
     ap.add_argument("--no-gram", action="store_true")
     ap.add_argument("--no-norm", action="store_true",
                     help="do not apply the final LayerNorm to intermediate layers")
-    ap.add_argument("--chunk", type=int, default=16, help="backbone batch size")
+    ap.add_argument("--chunk", type=int, default=32, help="max images per backbone forward")
+    ap.add_argument("--workers", type=int, default=4, help="DataLoader workers (image decoding)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--no-fp16", action="store_true")
     ap.add_argument("--out", default="results")
@@ -54,7 +55,10 @@ def parse_args():
 
 def main():
     args = parse_args()
-    ds = FSSDataset(os.path.join(args.data_root, args.dataset))
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    ds =FSSDataset(os.path.join(args.data_root, args.dataset))
     print(ds)
     ep_path = os.path.join(args.out, "_episodes", f"{args.dataset}_{args.shots}shot_seed{args.seed}.json")
     episodes = load_or_make_episodes(ds, ep_path, args.episodes, args.shots, args.seed)
@@ -84,17 +88,33 @@ def main():
     if done:
         print(f"resuming: {done} episodes already logged")
 
-    t0 = time.time()
+    loader = torch.utils.data.DataLoader(
+        EpisodeSet(ds, episodes, done, img_size, args.eval_size), batch_size=None, shuffle=False,
+        num_workers=args.workers, pin_memory=backbone.device.type == "cuda",
+        prefetch_factor=4 if args.workers > 0 else None)
+    cuda = backbone.device.type == "cuda"
+    if cuda:
+        torch.cuda.reset_peak_memory_stats()
+    t0, n_new = time.time(), 0
     with open(out_path, "a") as f:
-        for i in tqdm(range(done, len(episodes)), initial=done, total=len(episodes)):
-            rec = run_episode(backbone, method, ds, episodes[i], layers, img_size, args.eval_size,
+        for sample in tqdm(loader, initial=done, total=len(episodes)):
+            i = int(sample["index"])
+            rec = run_episode(backbone, method, sample, layers, img_size, args.eval_size,
                               args.n_aug, aug, temps, seed=args.seed * 1_000_003 + i,
                               exclude_source=not args.no_exclude_source, chunk=args.chunk)
             rec["episode"] = i
             f.write(json.dumps(rec) + "\n")
+            n_new += 1
             if i % 50 == 0:
                 f.flush()
-    print(f"done in {time.time() - t0:.0f}s -> {out_path}")
+    dt = time.time() - t0
+    stats = {"episodes": n_new, "seconds": round(dt, 1),
+             "s_per_episode": round(dt / max(n_new, 1), 4),
+             "peak_gpu_mem_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if cuda else None,
+             "gpu": torch.cuda.get_device_name() if cuda else "cpu"}
+    with open(os.path.join(out_dir, stem + ".timing.json"), "w") as tf:
+        json.dump(stats, tf, indent=1)
+    print(f"done -> {out_path}  {stats}")
 
     with open(out_path) as f:
         recs = [json.loads(line) for line in f if line.strip()]

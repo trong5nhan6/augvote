@@ -46,6 +46,16 @@ def main():
                  "--backbone", "tiny_random", "--shots", str(shots), "--episodes", "4",
                  "--img-size", "128", "--eval-size", "96", "--n-aug", "4", "--layers", "last4",
                  "--device", "cpu", "--out", f"{tmp}/results"])
+        grid = [sys.executable, "-m", "augvote.run_grid", "--data-root", f"{tmp}/data",
+                "--out", f"{tmp}/grid", "--datasets", "toy", "--backbones", "tiny_random",
+                "--shots", "1", "--seeds", "0", "1", "--episodes", "3", "--parallel", "2",
+                "--workers", "1", "--extra",
+                "--img-size 128 --eval-size 96 --n-aug 2 --layers last4 --device cpu"]
+        run(grid)
+        run(grid)  # second call must find nothing left to do
+        for s in (0, 1):
+            with open(f"{tmp}/grid/toy/tiny_random/1shot_seed{s}.jsonl") as f:
+                assert sum(1 for _ in f) == 3
         run([sys.executable, "-m", "augvote.analysis", f"{tmp}/results"])
         path = f"{tmp}/results/toy/tiny_random/3shot_seed0.jsonl"
         with open(path) as f:

@@ -99,32 +99,58 @@ def predict(scores: torch.Tensor, size: int) -> torch.Tensor:
 
 
 # ---------------------------------------------------------------- episode
-@torch.no_grad()
-def run_episode(backbone, method: ProtoGram, ds: FSSDataset, ep: dict, layers: Sequence[int],
-                img_size: int, eval_size: int, n_aug: int, aug: v2.Compose,
-                temps: Sequence[float], seed: int, exclude_source: bool = True,
-                chunk: Optional[int] = None) -> Dict:
-    dev = backbone.device
-    gen = torch.Generator().manual_seed(seed)
-    torch.manual_seed(seed)  # torchvision v2 augmentations use the global RNG
-
+def load_episode(ds: FSSDataset, ep: dict, img_size: int, eval_size: int) -> Dict:
+    """CPU part of an episode (file decode + resize). Runs inside DataLoader workers."""
     pairs = ds.items[ep["class"]]
     sup = [ds.load(pairs[i]) for i in ep["supports"]]
     q_img, q_mask = ds.load(pairs[ep["query"]])
-    K = len(sup)
+    return {
+        "s_u8": torch.stack([to_uint8_tensor(im, img_size) for im, _ in sup]),
+        "s_m": torch.stack([mask_tensor(m, img_size) for _, m in sup]),
+        "q_u8": to_uint8_tensor(q_img, img_size)[None],
+        "q_gt": mask_tensor(q_mask, eval_size),
+        "class": ep["class"],
+    }
 
-    s_u8 = torch.stack([to_uint8_tensor(im, img_size) for im, _ in sup])
-    s_m = torch.stack([mask_tensor(m, img_size) for _, m in sup])
-    q_u8 = to_uint8_tensor(q_img, img_size)[None]
-    q_gt = mask_tensor(q_mask, eval_size).to(dev)
+
+class EpisodeSet(torch.utils.data.Dataset):
+    def __init__(self, ds: FSSDataset, episodes: List[dict], start: int, img_size: int,
+                 eval_size: int):
+        self.ds, self.eps, self.start = ds, episodes, start
+        self.img_size, self.eval_size = img_size, eval_size
+
+    def __len__(self):
+        return len(self.eps) - self.start
+
+    def __getitem__(self, i):
+        out = load_episode(self.ds, self.eps[self.start + i], self.img_size, self.eval_size)
+        out["index"] = self.start + i
+        return out
+
+
+@torch.no_grad()
+def run_episode(backbone, method: ProtoGram, sample: Dict, layers: Sequence[int],
+                img_size: int, eval_size: int, n_aug: int, aug: v2.Compose,
+                temps: Sequence[float], seed: int, exclude_source: bool = True,
+                chunk: Optional[int] = None) -> Dict:
+    """GPU part of an episode. `sample` comes from load_episode (CPU tensors)."""
+    dev = backbone.device
+    gen = torch.Generator().manual_seed(seed)
+    torch.manual_seed(seed)  # torchvision v2 augmentations draw parameters from the global RNG
+
+    s_u8 = sample["s_u8"].to(dev, non_blocking=True)
+    s_m = sample["s_m"].to(dev, non_blocking=True)
+    q_u8 = sample["q_u8"].to(dev, non_blocking=True)
+    q_gt = sample["q_gt"].to(dev, non_blocking=True)
+    K = s_u8.shape[0]
+    ep = {"class": sample["class"]}
 
     a_u8, a_m, a_src = augment_pairs(s_u8, s_m, n_aug, aug) if n_aug > 0 else (None, None, [])
     batch = torch.cat([s_u8, q_u8] + ([a_u8] if n_aug > 0 else []))
     feats = backbone(normalize(batch), list(layers), chunk=chunk)
 
     h, w = next(iter(feats.values())).shape[-2:]
-    s_low = lowres_mask(s_m, h, w).to(dev)
-    s_m, a_m = s_m.to(dev), (a_m.to(dev) if n_aug > 0 else None)
+    s_low = lowres_mask(s_m, h, w)
     a_src_t = torch.tensor(a_src, device=dev)
 
     rec = {"class": ep["class"], "layers": list(layers), "layer_iu": [], "proxy_aug": [],
