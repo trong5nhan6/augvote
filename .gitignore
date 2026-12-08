@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- augvote ---
+data/
+raw/
+results/
+*.zip
+*.tar
+*.tar.gz
+datasets/
