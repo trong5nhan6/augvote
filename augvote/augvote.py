@@ -135,7 +135,6 @@ def run_episode(backbone, method: ProtoGram, sample: Dict, layers: Sequence[int]
                 chunk: Optional[int] = None) -> Dict:
     """GPU part of an episode. `sample` comes from load_episode (CPU tensors)."""
     dev = backbone.device
-    gen = torch.Generator().manual_seed(seed)
     torch.manual_seed(seed)  # torchvision v2 augmentations draw parameters from the global RNG
 
     s_u8 = sample["s_u8"].to(dev, non_blocking=True)
@@ -160,6 +159,9 @@ def run_episode(backbone, method: ProtoGram, sample: Dict, layers: Sequence[int]
         f = feats[l]
         fs, fq = f[:K], f[K:K + 1]
         fa = f[K + 1:] if n_aug > 0 else None
+        # k-means seeded per (episode, layer): a layer's prediction must not depend on which
+        # other layers were evaluated before it (otherwise "last" changes with --layers)
+        gen = torch.Generator().manual_seed(seed * 1009 + l)
         full = method.fit(fs, s_low, gen)
 
         # query prediction with this layer

@@ -67,6 +67,28 @@ def best_tuning(root: str) -> dict:
                         "run": os.path.relpath(path, root)}
     if best is None:
         raise SystemExit(f"no tuning runs named <k>shot_seed<s>_<aug>_<layers>.jsonl under {root}")
+    # Differences below `tol` mIoU are noise at 300 episodes: among the variants that close to the
+    # best, prefer fewer layers (cheaper), then the default augmentation (simplest).
+    tol, cands = 0.5, []
+    for path in find_runs(root):
+        stem = os.path.basename(path)[:-len(".jsonl")]
+        parts = stem.split("_", 2)
+        if len(parts) < 3 or "_" not in parts[2]:
+            continue
+        aug, layers = parts[2].rsplit("_", 1)
+        recs = load(path)
+        if not recs:
+            continue
+        s = strategies(recs)
+        for k, v in s.items():
+            if k.startswith(("soft_aug_T", "soft_combo_T")) and v >= best["miou"] - tol:
+                cands.append((s["_L"], aug != "default", -v, aug, layers, k, v, s, path))
+    if cands:
+        nL, _, _, aug, layers, k, v, s, path = min(cands)
+        best = {"aug": aug, "layers": layers, "strategy": k, "T": float(k.split("_T")[-1]),
+                "miou": round(v, 2), "best_any": best["miou"], "last": round(s["last"], 2),
+                "oracle": round(s["oracle"], 2), "episodes": len(load(path)),
+                "run": os.path.relpath(path, root), "rule": f"simplest variant within {tol} mIoU"}
     best["extra"] = f"--aug {best['aug']} --layers {best['layers']}"
     return best
 
