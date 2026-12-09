@@ -24,6 +24,10 @@ IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
 
 def binarize(arr: np.ndarray) -> np.ndarray:
     if arr.ndim == 3:
+        # drop an alpha channel: FSS-1000 masks are RGBA with alpha = 255 everywhere, which would
+        # turn every pixel into foreground
+        if arr.shape[2] in (2, 4):
+            arr = arr[..., :-1]
         arr = arr.max(axis=2)
     return arr > 0 if arr.max() <= 1 else arr > 127
 
