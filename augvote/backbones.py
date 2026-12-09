@@ -67,7 +67,7 @@ class MultiLayerBackbone(nn.Module):
     """
 
     def __init__(self, name: str, device: str = "cuda", fp16: bool = True,
-                 apply_norm: bool = True):
+                 apply_norm: bool = False):
         super().__init__()
         self.name = name
         self.device = torch.device(device)

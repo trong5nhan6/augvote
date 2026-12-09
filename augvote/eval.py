@@ -42,8 +42,8 @@ def parse_args():
                     help="K>1: also use the augmented image's own source as support")
     ap.add_argument("--n-protos", type=int, default=5)
     ap.add_argument("--no-gram", action="store_true")
-    ap.add_argument("--no-norm", action="store_true",
-                    help="do not apply the final LayerNorm to intermediate layers")
+    ap.add_argument("--norm", action="store_true",
+                    help="apply the final LayerNorm to every layer (old default; pre-norm features, as in FSSDINO, are 3-9 mIoU better)")
     ap.add_argument("--chunk", type=int, default=32, help="max images per backbone forward")
     ap.add_argument("--workers", type=int, default=4, help="DataLoader workers (image decoding)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -64,7 +64,7 @@ def main():
     episodes = load_or_make_episodes(ds, ep_path, args.episodes, args.shots, args.seed)
 
     backbone = MultiLayerBackbone(args.backbone, args.device, fp16=not args.no_fp16,
-                                  apply_norm=not args.no_norm)
+                                  apply_norm=args.norm)
     layers = backbone.parse_layers(args.layers)
     img_size = backbone.image_size(args.img_size)
     print(f"backbone={args.backbone} source={backbone.source} dtype={backbone.dtype} patch={backbone.patch} regs={backbone.n_reg} "

@@ -195,6 +195,10 @@ def main():
                             r["iu"][tag + nm] = parts(s0, (h, w), q_gt)
                         sflip = 0.5 * (s0 + score(m, fqf, agg).reshape(2, h, w).flip(-1).reshape(2, -1))
                         r["iu"][tag + nm + "_flip"] = parts(sflip, (h, w), q_gt)
+                        # query prototypes from the plain prediction (no propagation)
+                        p0 = s0 / s0.sum(0, keepdim=True).clamp_min(1e-8)
+                        r["iu"][tag + nm + "_qproto"] = parts(
+                            score(add_query_protos(m, p0, fq), fq, agg), (h, w), q_gt)
                         y = propagate(s0, S)
                         r["iu"][tag + nm + "_lp"] = parts(y, (h, w), q_gt)
                         r["iu"][tag + nm + "_flip_lp"] = parts(propagate(sflip, S), (h, w), q_gt)

@@ -16,10 +16,12 @@ KEY = [  # (label, tag); {S} = main size, {L} = last layer
     ("last, +LayerNorm (old runs)", "r{S}_L{L}_norm"),
     ("last, pre-norm (FSSDINO)", "r{S}_L{L}"),
     ("+ flip TTA", "r{S}_L{L}_flip"),
+    ("+ query proto", "r{S}_L{L}_qproto"),
     ("+ label prop.", "r{S}_L{L}_lp"),
     ("+ label prop. + query proto", "r{S}_L{L}_lp_qproto"),
     ("+ flip + label prop.", "r{S}_L{L}_flip_lp"),
     ("agg=max", "r{S}_L{L}_aggmax"),
+    ("agg=max + query proto", "r{S}_L{L}_aggmax_qproto"),
     ("agg=max + label prop.", "r{S}_L{L}_aggmax_lp"),
     ("agg=max + lp + query proto", "r{S}_L{L}_aggmax_lp_qproto"),
     ("agg=max + flip + lp", "r{S}_L{L}_aggmax_flip_lp"),
@@ -66,7 +68,8 @@ def analyse(recs):
             recs, lambda r: r["iu"][cfg[max(r["proxy"], key=r["proxy"].get)]])
         mean_p = {k: np.mean([r["proxy"][k] for r in recs]) for k in cfg}
         best = max(mean_p, key=mean_p.get)
-        out[f"config: dataset proxy ({best})"] = miou(recs, lambda r: r["iu"][cfg[best]])
+        out["config: dataset proxy"] = miou(recs, lambda r: r["iu"][cfg[best]])
+        out["_chosen"] = best
         out["config: oracle of 4"] = miou(recs, lambda r: max((r["iu"][cfg[k]] for k in cfg), key=iou))
     return out
 
@@ -84,7 +87,7 @@ def main():
     if not runs:
         raise SystemExit(f"no runs under {args.root}")
     names = list(runs)
-    rows = list(next(iter(runs.values())).keys())
+    rows = [k for k in next(iter(runs.values())).keys() if not k.startswith("_")]
     lines = ["| variant | " + " | ".join(n.replace("_dinov3_vitb16", "").replace("_seed0", "") for n in names) + " |",
              "|---|" + "---|" * len(names)]
     for row in rows:
@@ -93,6 +96,8 @@ def main():
             v = runs[n].get(row, float("nan"))
             cells.append(f"{v:.0f}" if row == "episodes" else f"{v:.1f}")
         lines.append(f"| {row} | " + " | ".join(cells) + " |")
+    lines.append("")
+    lines.append("dataset-proxy choice: " + ", ".join(f"{n}={runs[n].get('_chosen', '-')}" for n in names))
     txt = "\n".join(lines)
     print(txt)
     if args.md:
