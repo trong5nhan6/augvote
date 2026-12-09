@@ -13,6 +13,8 @@ import os
 import numpy as np
 
 KEY = [  # (label, tag); {S} = main size, {L} = last layer
+    ("OURS: support-validated config + flip", "ours"),
+    ("OURS w/o flip", "ours_noflip"),
     ("last, +LayerNorm (old runs)", "r{S}_L{L}_norm"),
     ("last, pre-norm (FSSDINO)", "r{S}_L{L}"),
     ("+ flip TTA", "r{S}_L{L}_flip"),
@@ -51,7 +53,7 @@ def iou(p):
 
 
 def analyse(recs):
-    tags = recs[0]["iu"]
+    tags = [t for t in recs[0]["iu"] if t.startswith("r")]
     S = min(int(t.split("_")[0][1:]) for t in tags)
     L = max(int(t.split("_")[1][1:]) for t in tags if t.startswith(f"r{S}_L"))
     f = lambda t: t.format(S=S, L=L)
@@ -62,6 +64,9 @@ def analyse(recs):
     out["best fixed layer"] = max(miou(recs, lambda r, t=t: r["iu"][t]) for t in layers)
     out["oracle layer (all)"] = miou(recs, lambda r: max((r["iu"][t] for t in layers), key=iou))
     out["oracle layer (last 6)"] = miou(recs, lambda r: max((r["iu"][t] for t in layers[-6:]), key=iou))
+    if "layer_proxy" in recs[0]:  # old AugVote idea: pick the layer by augmented-support IoU
+        out["AugVote layer selection (last 6)"] = miou(
+            recs, lambda r: r["iu"][f"r{S}_L{max(r['layer_proxy'], key=r['layer_proxy'].get)}"])
     if "proxy" in recs[0]:
         cfg = {k: f(v) for k, v in CFG.items()}
         out["config: per-episode proxy"] = miou(
@@ -70,6 +75,8 @@ def analyse(recs):
         best = max(mean_p, key=mean_p.get)
         out["config: dataset proxy"] = miou(recs, lambda r: r["iu"][cfg[best]])
         out["_chosen"] = best
+        cnt = collections.Counter(r.get("choice") for r in recs)
+        out["_choices"] = " ".join(f"{k}:{100 * v / len(recs):.0f}%" for k, v in cnt.most_common())
         out["config: oracle of 4"] = miou(recs, lambda r: max((r["iu"][cfg[k]] for k in cfg), key=iou))
     return out
 
@@ -98,6 +105,9 @@ def main():
         lines.append(f"| {row} | " + " | ".join(cells) + " |")
     lines.append("")
     lines.append("dataset-proxy choice: " + ", ".join(f"{n}={runs[n].get('_chosen', '-')}" for n in names))
+    lines.append("")
+    lines.append("per-episode choices of OURS:")
+    lines += [f"- {n}: {runs[n].get('_choices', '-')}" for n in names]
     txt = "\n".join(lines)
     print(txt)
     if args.md:

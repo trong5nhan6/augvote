@@ -92,6 +92,12 @@ def add_query_protos(m, y, fq, top=0.9):
     return mq
 
 
+def aug_iou(sc, gt, hw):
+    up = F.interpolate(sc.reshape(1, 2, *hw), size=gt.shape[-2:], mode="bilinear", align_corners=False)[0]
+    pr = up[1] > up[0]
+    return (pr & gt).sum().item() / max((pr | gt).sum().item(), 1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-root", default="data")
@@ -157,7 +163,7 @@ def main():
                 n_aug = args.n_aug if main_size else 0
                 batch = [s_u8, q_u8, q_u8.flip(-1)]
                 if n_aug:
-                    a_u8, a_m, _ = augment_pairs(s_u8, s_m, n_aug, build_augment(IMG, "default"))
+                    a_u8, a_m, a_src = augment_pairs(s_u8, s_m, n_aug, build_augment(IMG, "default"))
                     batch.append(a_u8)
                     a_m = a_m.to(dev)
                 fe = bb(normalize(torch.cat(batch)).to(dev), layers)
@@ -180,6 +186,22 @@ def main():
                     tag = f"r{IMG}_L{l}"
                     sc = score(m, fq)
                     r["iu"][tag] = parts(sc, (h, w), q_gt)
+                    if n_aug and l > L - 6:
+                        # model used to segment augmented view j: leave its source support out
+                        # (K > 1), otherwise the full 1-shot model
+                        P = h * w
+                        if K > 1:
+                            loo = []
+                            for k in range(K):
+                                keep = torch.ones(K * P, dtype=torch.bool, device=fs.device)
+                                keep[k * P:(k + 1) * P] = False
+                                loo.append(models_of(fs[keep], [bg[keep], fg[keep]], gen(l)))
+                            m_for = [loo[a_src[j]] for j in range(n_aug)]
+                        else:
+                            m_for = [m] * n_aug
+                        r.setdefault("layer_proxy", {})[str(l)] = float(np.mean(
+                            [aug_iou(score(m_for[j], f[K + 2 + j].reshape(d, -1)), a_m[j], (h, w))
+                             for j in range(n_aug)]))
                     if l != L:
                         continue
                     if main_size and bb.norm is not None:  # what the AugVote main runs used
@@ -210,16 +232,18 @@ def main():
                             fqa = f[K + 2 + j].reshape(d, -1)
                             Sa = graph(fqa)
                             for agg in ("mm", "max"):
-                                s_a = score(m, fqa, agg)
+                                s_a = score(m_for[j], fqa, agg)
                                 for lp in (False, True):
                                     sa = propagate(s_a, Sa) if lp else s_a
-                                    up = F.interpolate(sa.reshape(1, 2, h, w), size=a_m.shape[-2:],
-                                                       mode="bilinear", align_corners=False)[0]
-                                    pr = up[1] > up[0]
-                                    am = a_m[j]
-                                    prox[f"{agg}_{'lp' if lp else 'nolp'}"].append(
-                                        (pr & am).sum().item() / max((pr | am).sum().item(), 1))
+                                    prox[f"{agg}_{'lp' if lp else 'nolp'}"].append(aug_iou(sa, a_m[j], (h, w)))
                         r["proxy"] = {k: float(np.mean(v)) for k, v in prox.items()}
+                        # OURS: the configuration with the best augmented-support IoU, + flip TTA
+                        best = max(r["proxy"], key=r["proxy"].get)
+                        agg_b, lp_b = best.split("_")
+                        base = tag + ("_aggmax" if agg_b == "max" else "")
+                        r["choice"] = best
+                        r["iu"]["ours_noflip"] = r["iu"][base + ("_lp" if lp_b == "lp" else "")]
+                        r["iu"]["ours"] = r["iu"][base + ("_flip_lp" if lp_b == "lp" else "_flip")]
                         fa = f[K + 2:].permute(0, 2, 3, 1).reshape(-1, d)
                         abg, afg = masks_of(a_m)
                         m2 = models_of(torch.cat([fs, fa]), [torch.cat([bg, abg]), torch.cat([fg, afg])], gen(l))
